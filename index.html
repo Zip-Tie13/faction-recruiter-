@@ -42,6 +42,12 @@
       font-size: 0.95rem;
     }
     .row { display: flex; gap: 10px; }
+    .faction-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 2px 0 14px; padding: 10px 12px; background: #0d0d0f; border: 1px solid #3f3f46; border-radius: 6px; }
+    .faction-toggle label { color: #e5e5e5; margin: 0; font-size: 0.9rem; }
+    .faction-toggle input { appearance: none; -webkit-appearance: none; width: 42px; min-width: 42px; height: 24px; margin: 0; padding: 0; border: 1px solid #52525b; border-radius: 999px; background: #3f3f46; cursor: pointer; position: relative; transition: background .18s ease; }
+    .faction-toggle input::before { content: ""; position: absolute; width: 18px; height: 18px; left: 2px; top: 2px; border-radius: 50%; background: #e5e7eb; transition: transform .18s ease; }
+    .faction-toggle input:checked { background: #b91c1c; border-color: #dc2626; }
+    .faction-toggle input:checked::before { transform: translateX(18px); }
     .row > div { flex: 1; }
     button {
       background: #dc2626;
@@ -107,7 +113,7 @@
 <body>
   <div class="container">
     <h1>Sinister Sicks — Recruit Scouter</h1>
-    <div class="subtitle">Finds active, factionless players (Levels 1–15) ranked by daily playtime & presence.</div>
+    <div class="subtitle">Finds active players (Levels 1–15) ranked by daily playtime & presence.</div>
 
     <div class="card">
       <label>Torn API Key (Public Key is enough)</label>
@@ -126,6 +132,11 @@
 
       <label>Or Paste Specific User IDs (comma or space separated — overrides range)</label>
       <textarea id="customIds" rows="2" placeholder="Optional: 3450112, 3450118, 3450125"></textarea>
+
+      <div class="faction-toggle">
+        <label for="includeFaction">Include players already in a faction</label>
+        <input type="checkbox" id="includeFaction" aria-label="Include players already in a faction" />
+      </div>
 
       <label>Max Hours Since Last Action</label>
       <input type="number" id="maxHours" value="12" min="1" max="168" />
@@ -228,6 +239,7 @@
       const scanCount = parseInt(document.getElementById("scanCount").value, 10) || 50;
       const customRaw = document.getElementById("customIds").value.trim();
       const maxHours = parseInt(document.getElementById("maxHours").value, 10) || 12;
+      const includeFaction = document.getElementById("includeFaction").checked;
 
       if (!apiKey) {
         alert("Please enter your Torn API key.");
@@ -257,7 +269,7 @@
         if (!scanning) break;
         const id = idsToCheck[i];
         document.getElementById("statusText").textContent =
-          `Checking ID ${id} (${i + 1}/${idsToCheck.length}) — Found ${recruits.length} active factionless recruits...`;
+          `Checking ID ${id} (${i + 1}/${idsToCheck.length}) — Found ${recruits.length} active players...`;
 
         try {
           const url = `https://api.torn.com/user/${id}?selections=profile,personalstats&key=${encodeURIComponent(apiKey)}`;
@@ -277,8 +289,8 @@
           const factionId = data.faction?.faction_id || 0;
           const statusState = data.status?.state || "Okay";
 
-          // Filter: Level 1-15, No Faction, Not in Federal Jail
-          if (level >= 1 && level <= 15 && factionId === 0 && statusState !== "Federal") {
+          // Filter: Level 1-15, factionless unless toggle is enabled, Not in Federal Jail
+          if (level >= 1 && level <= 15 && (includeFaction || factionId === 0) && statusState !== "Federal") {
             const metrics = calculateRecruitScore(data, data.personalstats);
             if (metrics.minsAgo <= maxHours * 60) {
               recruits.push({
@@ -301,7 +313,7 @@
 
       scanning = false;
       document.getElementById("statusText").textContent =
-        `Scan complete. Found ${recruits.length} active factionless recruits (Levels 1–15).`;
+        `Scan complete. Found ${recruits.length} active players (Levels 1–15).`;
       document.getElementById("startBtn").disabled = false;
       document.getElementById("stopBtn").style.display = "none";
     }
