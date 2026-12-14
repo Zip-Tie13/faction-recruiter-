@@ -173,11 +173,11 @@
     <div class="message-modal" id="messageModal" role="dialog" aria-modal="true" aria-labelledby="messageTitle">
       <div class="message-panel">
         <h2 id="messageTitle">Recruit this player</h2>
-        <div class="message-note" id="messagePlayerNote">Review or edit the message, copy it, then open Torn's message composer in a new tab. Your scanner results stay open.</div>
+        <div class="message-note" id="messagePlayerNote">Review or edit the message, copy it, then open this exact player's Torn profile. Use the Message option on their profile to send it. Your scan results stay saved.</div>
         <textarea id="personalRecruitMessage"></textarea>
         <div class="row">
           <button type="button" id="copyRecruitMessage" onclick="copyRecruitMessage()">Copy Message</button>
-          <button type="button" class="secondary" onclick="openTornComposer()">Open Torn Message</button>
+          <button type="button" class="secondary" onclick="openTornComposer()">Open This Player in Torn</button>
         </div>
         <button type="button" class="secondary" style="margin-top:8px;" onclick="closeRecruitModal()">Back to Results</button>
         <div class="status-bar" id="messageCopyStatus" aria-live="polite"></div>
@@ -212,26 +212,34 @@
       ["minLevel", "maxLevel", "maxHours", "includeFaction"].forEach(id => document.getElementById(id).addEventListener("change", saveScanSettings));
       restoreScannerState();
       window.addEventListener("pagehide", saveScannerState);
+      window.addEventListener("beforeunload", saveScannerState);
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveScannerState(); });
       window.addEventListener("pageshow", event => { if (event.persisted) restoreScannerState(); });
     };
     const SCANNER_STATE_KEY = "sicks_recruit_scan_state_v1";
     function saveScannerState() {
       try {
-        localStorage.setItem(SCANNER_STATE_KEY, JSON.stringify({
+        const serialized = JSON.stringify({
           recruits, scanRejects,
           status: document.getElementById("statusText").textContent,
           diagnosticsText: document.getElementById("scanDiagnosticsText").textContent,
           diagnosticsVisible: document.getElementById("scanDiagnostics").style.display !== "none",
           activeRecruitId,
           activeRecruitName: document.getElementById("messageTitle").textContent.replace(/^Recruit /, "")
-        }));
+        });
+        localStorage.setItem(SCANNER_STATE_KEY, serialized);
+        localStorage.setItem("sicks_recruit_results_backup_v1", JSON.stringify(recruits));
       } catch (err) { console.warn("Could not save scanner results for this tab", err); }
     }
     function restoreScannerState() {
       try {
         const raw = localStorage.getItem(SCANNER_STATE_KEY);
-        if (!raw) return;
-        const saved = JSON.parse(raw);
+        let saved = raw ? JSON.parse(raw) : null;
+        if (!saved || !Array.isArray(saved.recruits)) {
+          const backup = localStorage.getItem("sicks_recruit_results_backup_v1");
+          const backupResults = backup ? JSON.parse(backup) : null;
+          if (Array.isArray(backupResults)) saved = { recruits: backupResults };
+        }
         if (!saved || !Array.isArray(saved.recruits)) return;
         recruits = saved.recruits;
         scanRejects = saved.scanRejects || scanRejects;
@@ -244,7 +252,10 @@
           document.getElementById("messageTitle").textContent = "Recruit " + (saved.activeRecruitName || "player");
           document.getElementById("messagePlayerNote").textContent = "Player ID: " + activeRecruitId + ". Your scan results have been restored in this tab.";
         }
-      } catch (err) { console.warn("Could not restore previous scanner results", err); }
+      } catch (err) {
+        console.warn("Could not restore previous scanner results", err);
+        document.getElementById("statusText").textContent = "Saved results could not be read: " + err.message;
+      }
     }
     function saveScanSettings() {
       localStorage.setItem("sicks_recruit_settings", JSON.stringify({
@@ -354,7 +365,7 @@
       const message = template.replace(/\{name\}/gi, name).replace(/\{id\}/gi, activeRecruitId);
       document.getElementById("personalRecruitMessage").value = message;
       document.getElementById("messageTitle").textContent = "Recruit " + name;
-      document.getElementById("messagePlayerNote").textContent = "Player ID: " + activeRecruitId + ". Edit the message if needed, copy it, then open Torn's composer in a new tab. Your results remain in this tab.";
+      document.getElementById("messagePlayerNote").textContent = "Player ID: " + activeRecruitId + ". Copy the message, then open this exact player's profile in Torn and choose Message.";
       document.getElementById("messageCopyStatus").textContent = "";
       document.getElementById("messageModal").classList.add("open");
       saveScannerState();
@@ -375,18 +386,19 @@
     }
     function openTornComposer() {
       if (!activeRecruitId) return;
-      // Persist the exact scan and selected recipient before leaving this page.
+      // Torn's single-page message route can retain an old recipient on mobile.
+      // Open the selected player's profile instead; its XID is explicit and unambiguous.
       saveScannerState();
       const recipientId = String(activeRecruitId);
       const link = document.createElement("a");
-      link.href = "https://www.torn.com/messages.php#/p=compose&XID=" + encodeURIComponent(recipientId);
+      link.href = "https://www.torn.com/profiles.php?XID=" + encodeURIComponent(recipientId);
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       link.style.display = "none";
       document.body.appendChild(link);
       link.click();
       link.remove();
-      document.getElementById("messageCopyStatus").textContent = "Opening Torn message for player ID " + recipientId + ". If your phone opens it in this tab, use Back to return—the scan results are saved for this tab.";
+      document.getElementById("messageCopyStatus").textContent = "Opening Torn profile for player ID " + recipientId + ". Choose Message on that profile. Your scan results have been saved.";
     }
 
     function getScanSettings() {
