@@ -217,7 +217,7 @@
     const SCANNER_STATE_KEY = "sicks_recruit_scan_state_v1";
     function saveScannerState() {
       try {
-        sessionStorage.setItem(SCANNER_STATE_KEY, JSON.stringify({
+        localStorage.setItem(SCANNER_STATE_KEY, JSON.stringify({
           recruits, scanRejects,
           status: document.getElementById("statusText").textContent,
           diagnosticsText: document.getElementById("scanDiagnosticsText").textContent,
@@ -229,7 +229,7 @@
     }
     function restoreScannerState() {
       try {
-        const raw = sessionStorage.getItem(SCANNER_STATE_KEY);
+        const raw = localStorage.getItem(SCANNER_STATE_KEY);
         if (!raw) return;
         const saved = JSON.parse(raw);
         if (!saved || !Array.isArray(saved.recruits)) return;
@@ -410,7 +410,7 @@
     function beginScan() {
       scanning = true;
       recruits = [];
-      sessionStorage.removeItem(SCANNER_STATE_KEY);
+      localStorage.removeItem(SCANNER_STATE_KEY);
       document.getElementById("results").innerHTML = "";
       document.getElementById("scanDiagnostics").style.display = "none";
       saveScannerState();
