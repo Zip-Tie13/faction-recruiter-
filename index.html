@@ -108,6 +108,16 @@
       border: 1px solid #3f3f46;
     }
     .btn-msg { background: #991b1b; border-color: #dc2626; }
+    .recruit-message-btn { width:100%; padding:7px 10px; font-size:.8rem; border:1px solid #dc2626; background:#991b1b; }
+    .message-modal { display:none; position:fixed; inset:0; z-index:1000; background:rgba(0,0,0,.78); padding:18px; align-items:center; justify-content:center; }
+    .message-modal.open { display:flex; }
+    .message-panel { width:100%; max-width:520px; max-height:90vh; overflow:auto; background:#16161a; border:1px solid #7f1d1d; border-radius:10px; padding:16px; box-shadow:0 12px 40px #000; }
+    .message-panel h2 { margin:0 0 6px; color:#f87171; font-size:1.15rem; }
+    .message-panel textarea { min-height:180px; resize:vertical; line-height:1.45; margin-top:8px; }
+    .message-panel .row { margin-top:8px; }
+    .message-panel .row button { flex:1; padding:10px 8px; font-size:.88rem; }
+    button.secondary { background:#3f3f46; }
+    .message-note { color:#a1a1aa; font-size:.78rem; line-height:1.4; margin:6px 0 12px; }
   </style>
 </head>
 <body>
@@ -153,7 +163,26 @@
       </div>
     </div>
 
+    <div class="card" id="recruitTemplateCard">
+      <label for="recruitTemplate">Recruitment Message Template</label>
+      <textarea id="recruitTemplate" rows="5" placeholder="Enter your recruitment message. Use {name} for the player's name and {id} for their ID.">Hey {name}! I'm reaching out from Sinister Sicks. We're an active faction focused on growing our members, organized crimes, and ranked wars. If you're looking for an active faction with support and opportunities to build your account, we'd like to have you. Interested?</textarea>
+      <div class="meta">Use {name} and {id} to personalize each message. Your template is saved on this device.</div>
+    </div>
+
     <div id="results"></div>
+    <div class="message-modal" id="messageModal" role="dialog" aria-modal="true" aria-labelledby="messageTitle">
+      <div class="message-panel">
+        <h2 id="messageTitle">Recruit this player</h2>
+        <div class="message-note" id="messagePlayerNote">Review or edit the message, copy it, then open Torn's message composer in a new tab. Your scanner results stay open.</div>
+        <textarea id="personalRecruitMessage"></textarea>
+        <div class="row">
+          <button type="button" id="copyRecruitMessage" onclick="copyRecruitMessage()">Copy Message</button>
+          <button type="button" class="secondary" onclick="openTornComposer()">Open Torn Message</button>
+        </div>
+        <button type="button" class="secondary" style="margin-top:8px;" onclick="closeRecruitModal()">Back to Results</button>
+        <div class="status-bar" id="messageCopyStatus" aria-live="polite"></div>
+      </div>
+    </div>
   </div>
 
   <script>
@@ -165,6 +194,13 @@
     window.onload = () => {
       const savedKey = localStorage.getItem("sicks_recruit_api");
       if (savedKey) document.getElementById("apiKey").value = savedKey;
+      const savedTemplate = localStorage.getItem("sicks_recruit_message_template");
+      if (savedTemplate !== null) document.getElementById("recruitTemplate").value = savedTemplate;
+      document.getElementById("recruitTemplate").addEventListener("input", () => localStorage.setItem("sicks_recruit_message_template", document.getElementById("recruitTemplate").value));
+      document.getElementById("results").addEventListener("click", event => {
+        const button = event.target.closest("[data-recruit-id]");
+        if (button) openRecruitModal(button.dataset.recruitId, button.dataset.recruitName || "there");
+      });
       const savedSettings = JSON.parse(localStorage.getItem("sicks_recruit_settings") || "{}");
       if (savedSettings.minLevel != null) document.getElementById("minLevel").value = savedSettings.minLevel;
       if (savedSettings.maxLevel != null) document.getElementById("maxLevel").value = savedSettings.maxLevel;
@@ -249,11 +285,42 @@
             </div>
             <div class="actions">
               <a class="btn-link" href="https://www.torn.com/profiles.php?XID=${r.id}" target="_blank">View Profile</a>
-              <a class="btn-link btn-msg" href="https://www.torn.com/messages.php#/p=compose&XID=${r.id}" target="_blank">Send Message</a>
+              <button type="button" class="recruit-message-btn" data-recruit-id="${r.id}" data-recruit-name="${String(r.name).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;)}">Recruit</button>
             </div>
           </div>
         `;
       }).join("");
+    }
+
+    let activeRecruitId = "";
+    function openRecruitModal(id, name) {
+      activeRecruitId = String(id);
+      const template = document.getElementById("recruitTemplate").value;
+      const message = template.replace(/\\{name\\}/gi, name).replace(/\\{id\\}/gi, activeRecruitId);
+      document.getElementById("personalRecruitMessage").value = message;
+      document.getElementById("messageTitle").textContent = "Recruit " + name;
+      document.getElementById("messagePlayerNote").textContent = "Player ID: " + activeRecruitId + ". Edit the message if needed, copy it, then open Torn's composer in a new tab. Your results remain in this tab.";
+      document.getElementById("messageCopyStatus").textContent = "";
+      document.getElementById("messageModal").classList.add("open");
+    }
+    function closeRecruitModal() {
+      document.getElementById("messageModal").classList.remove("open");
+    }
+    async function copyRecruitMessage() {
+      const field = document.getElementById("personalRecruitMessage");
+      try {
+        await navigator.clipboard.writeText(field.value);
+      } catch (_) {
+        field.focus(); field.select();
+        const copied = document.execCommand("copy");
+        if (!copied) { document.getElementById("messageCopyStatus").textContent = "Select and copy the message manually."; return; }
+      }
+      document.getElementById("messageCopyStatus").textContent = "Message copied. Open Torn Message, then paste it into the message box.";
+    }
+    function openTornComposer() {
+      if (!activeRecruitId) return;
+      window.open("https://www.torn.com/messages.php#/p=compose&XID=" + encodeURIComponent(activeRecruitId), "_blank", "noopener");
+      document.getElementById("messageCopyStatus").textContent = "Torn opened in a new tab. Paste your copied message there; return to this tab to keep scanning.";
     }
 
     function getScanSettings() {
