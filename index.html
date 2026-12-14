@@ -119,7 +119,6 @@
       <label>Torn API Key (Public Key is enough)</label>
       <input type="password" id="apiKey" placeholder="Paste your 16-character Torn API key" />
 
-      <button id="autoBtn" onclick="startAutomaticScout()">Automatically Find Active Players</button>
       <div class="meta" style="margin:8px 0 14px;">Searches Torn's player directory using your level and activity limits. No starting player ID needed.</div>
 
       <label for="manualId">Manual Player ID Lookup (backup)</label>
@@ -167,6 +166,7 @@
       scanning = false;
       document.getElementById("statusText").textContent = "Scan stopped.";
       document.getElementById("startBtn").disabled = false;
+      document.getElementById("manualBtn").disabled = false;
       document.getElementById("stopBtn").style.display = "none";
     }
 
@@ -259,7 +259,6 @@
       recruits = [];
       document.getElementById("results").innerHTML = "";
       document.getElementById("startBtn").disabled = true;
-      document.getElementById("autoBtn").disabled = true;
       document.getElementById("manualBtn").disabled = true;
       document.getElementById("stopBtn").style.display = "block";
     }
@@ -268,7 +267,6 @@
       scanning = false;
       document.getElementById("statusText").textContent = message;
       document.getElementById("startBtn").disabled = false;
-      document.getElementById("autoBtn").disabled = false;
       document.getElementById("manualBtn").disabled = false;
       document.getElementById("stopBtn").style.display = "none";
     }
