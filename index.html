@@ -225,10 +225,26 @@
       document.getElementById("stopBtn").style.display = "none";
     }
 
+    function parseLastActionTimestamp(value) {
+      if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+        return value > 1e12 ? Math.floor(value / 1000) : value;
+      }
+      if (typeof value === "string" && value.trim()) {
+        const raw = value.trim();
+        const numeric = Number(raw);
+        if (Number.isFinite(numeric) && numeric > 0) {
+          return numeric > 1e12 ? Math.floor(numeric / 1000) : numeric;
+        }
+        const parsed = Date.parse(raw);
+        if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed / 1000);
+      }
+      return 0;
+    }
+
     function calculateRecruitScore(profile, stats) {
       const now = Math.floor(Date.now() / 1000);
-      const lastAction = profile.last_action?.timestamp || 0;
-      const minsAgo = Math.max(1, Math.round((now - lastAction) / 60));
+      const lastAction = parseLastActionTimestamp(profile.last_action?.timestamp);
+      const minsAgo = lastAction ? Math.max(0, Math.round((now - lastAction) / 60)) : Infinity;
 
       // Active playtime in minutes (Torn tracks useractivity in seconds)
       const activitySec = stats?.useractivity || 0;
@@ -374,7 +390,7 @@
       const level = Number(data.level);
       const factionId = Number(data.faction?.faction_id || 0);
       const statusState = data.status?.state || "Okay";
-      const lastActionTimestamp = Number(data.last_action?.timestamp || 0);
+      const lastActionTimestamp = parseLastActionTimestamp(data.last_action?.timestamp);
       if (!Number.isFinite(level) || level < settings.minLevel || level > settings.maxLevel) {
         scanRejects.level++;
         return false;
@@ -392,7 +408,7 @@
         return false;
       }
       const metrics = calculateRecruitScore(data, data.personalstats);
-      if (metrics.minsAgo > settings.maxHours * 60) {
+      if (!Number.isFinite(metrics.minsAgo) || metrics.minsAgo > settings.maxHours * 60) {
         scanRejects.activity++;
         return false;
       }
