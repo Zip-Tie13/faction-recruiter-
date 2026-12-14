@@ -431,53 +431,70 @@
       beginScan();
       document.getElementById("statusText").textContent = "Searching Torn for active players…";
       try {
-        // Discover candidates from Torn's daily active-player CSV snapshot.
-        const snapshotUrl = "https://api.torn.com/v2/user/snapshot?key=" + encodeURIComponent(settings.apiKey);
-        const snapshotRes = await fetch(snapshotUrl);
-        const snapshotText = await snapshotRes.text();
-        if (!snapshotRes.ok) throw new Error("Torn active-player snapshot failed (HTTP " + snapshotRes.status + ").");
-        let csvText = snapshotText;
-        if (snapshotText.trim().startsWith("{")) {
-          let errorData;
-          try { errorData = JSON.parse(snapshotText); } catch (_) {}
-          if (errorData && errorData.error) throw new Error(errorData.error.error || errorData.error.message || "Torn snapshot API error.");
-          if (errorData && typeof errorData.csv === "string") csvText = errorData.csv;
-        }
-        if (!csvText || !csvText.trim()) throw new Error("Torn returned an empty daily active-player snapshot. It may not have refreshed yet.");
-        function parseCsvLine(line) {
-          const values = []; let value = ""; let quoted = false;
-          for (let i = 0; i < line.length; i++) {
-            const ch = line[i];
-            if (ch === '"') {
-              if (quoted && line[i + 1] === '"') { value += '"'; i++; }
-              else quoted = !quoted;
-            } else if (ch === "," && !quoted) { values.push(value); value = ""; }
-            else value += ch;
-          }
-          values.push(value); return values;
-        }
-        const rows = csvText.replace(/^\uFEFF/, "").split(/\r?\n/).filter(line => line.trim());
-        if (rows.length < 2) throw new Error("The daily active-player snapshot contained no player rows.");
-        const headers = parseCsvLine(rows[0]).map(h => h.trim().toLowerCase().replace(/^"|"$/g, ""));
-        const idIndex = headers.findIndex(h => ["id", "user_id", "player_id", "userid"].includes(h));
-        const levelIndex = headers.findIndex(h => ["level", "player_level"].includes(h));
-        const dataStart = idIndex >= 0 ? 1 : 0;
-        const resolvedIdIndex = idIndex >= 0 ? idIndex : 0;
+        // Use Torn's filtered player search instead of loading the entire daily snapshot.
+        // Each request returns at most 25 users and exposes a next link for pagination.
+        const statusFilter = settings.includeFaction ? "notInFederalJail" : "notInFaction";
+        const activityBuckets = settings.maxHours <= 1
+          ? ["lastActionNow", "lastActionRecent", "lastActionHourAgo"]
+          : settings.maxHours <= 24
+            ? ["lastActionNow", "lastActionRecent", "lastActionHourAgo", "lastActionDayAgo"]
+            : ["lastActionNow", "lastActionRecent", "lastActionHourAgo", "lastActionDayAgo", "lastActionWeekAgo"];
         const ids = [];
         const discoveredIds = new Set();
-        for (let i = dataStart; i < rows.length; i++) {
-          const cells = parseCsvLine(rows[i]);
-          const id = String(cells[resolvedIdIndex] || "").trim().replace(/^"|"$/g, "");
-          if (!/^\d+$/.test(id) || Number(id) < 1 || discoveredIds.has(id)) continue;
-          if (levelIndex >= 0) {
-            const level = Number(cells[levelIndex]);
-            if (!Number.isFinite(level) || level < settings.minLevel || level > settings.maxLevel) continue;
+        let searchRequests = 0;
+        for (const activityFilter of activityBuckets) {
+          if (!scanning || searchRequests >= 18) break;
+          let nextUrl = "https://api.torn.com/v2/user/search?filters=" +
+            encodeURIComponent(statusFilter + "," + activityFilter) +
+            "&offset=0&key=" + encodeURIComponent(settings.apiKey);
+          let page = 0;
+          while (nextUrl && page < 4 && scanning && searchRequests < 18) {
+            const searchRes = await fetch(nextUrl);
+            const searchData = await searchRes.json();
+            searchRequests++;
+            if (!searchRes.ok || searchData.error) {
+              const detail = searchData.error?.error || searchData.error?.message || "HTTP " + searchRes.status;
+              throw new Error("Torn player search failed (" + activityFilter + "): " + detail + ". Manual Player ID Lookup remains available.");
+            }
+            if (!Array.isArray(searchData.search)) {
+              throw new Error("Torn returned an unexpected player-search response. Manual Player ID Lookup remains available.");
+            }
+            for (const player of searchData.search) {
+              const level = Number(player?.level);
+              const id = player?.id;
+              if (!id || !Number.isFinite(level) || level < settings.minLevel || level > settings.maxLevel) continue;
+              const normalizedId = String(id);
+              if (!discoveredIds.has(normalizedId)) {
+                discoveredIds.add(normalizedId);
+                ids.push(normalizedId);
+              }
+            }
+            page++;
+            document.getElementById("statusText").textContent =
+              "Finding active candidates: " + ids.length + " in range (search " + activityFilter + ", page " + page + "/4)…";
+            const nextLink = searchData._metadata?.links?.next;
+            if (typeof nextLink === "string" && nextLink) {
+              nextUrl = nextLink;
+              if (!/[?&]key=/.test(nextUrl)) {
+                nextUrl += (nextUrl.includes("?") ? "&" : "?") + "key=" + encodeURIComponent(settings.apiKey);
+              }
+            } else if (searchData.search.length === 25 && page < 4) {
+              nextUrl = "https://api.torn.com/v2/user/search?filters=" +
+                encodeURIComponent(statusFilter + "," + activityFilter) +
+                "&offset=" + (page * 25) + "&key=" + encodeURIComponent(settings.apiKey);
+            } else {
+              nextUrl = "";
+            }
+            if (nextUrl && scanning && searchRequests < 18) {
+              await new Promise(resolve => setTimeout(resolve, 3200));
+            }
           }
-          discoveredIds.add(id); ids.push(id);
+          if (!scanning) break;
+          if (searchRequests < 18) await new Promise(resolve => setTimeout(resolve, 3200));
         }
-        document.getElementById("statusText").textContent = "Daily snapshot loaded: " + (rows.length - dataStart) + " active-player records; " + ids.length + " candidates in your level range. Checking profiles…";
+
         if (!ids.length) {
-          finishScan("The daily snapshot contained no candidates in Levels " + settings.minLevel + "–" + settings.maxLevel + ". Snapshot rows: " + (rows.length - dataStart) + ".");
+          finishScan("Torn player search returned no candidates in Levels " + settings.minLevel + "–" + settings.maxLevel + ". Try a wider activity limit or use Manual Player ID Lookup.");
           return;
         }
 
@@ -486,7 +503,7 @@
         for (const id of ids) {
           if (!scanning) break;
           document.getElementById("statusText").textContent =
-            `Scoring snapshot players ${checked + 1}/${ids.length} — Found ${recruits.length} qualifying players…`;
+            "Scoring active candidates " + (checked + 1) + "/" + ids.length + " — Found " + recruits.length + " qualifying players…";
           try { await fetchAndScorePlayer(id, settings); }
           catch (err) {
             failures++;
@@ -500,9 +517,13 @@
           await new Promise(resolve => setTimeout(resolve, 750));
         }
         if (!scanning) {
-          finishScan(`Scan stopped. Scored ${checked} players; found ${recruits.length} qualifying players.`);
+          finishScan("Scan stopped. Scored " + checked + " players; found " + recruits.length + " qualifying players.");
         } else {
-          finishScan(`Scan complete. Scored ${checked} daily-snapshot candidates; found ${recruits.length} players (Levels ${settings.minLevel}–${settings.maxLevel}). Rejected — level: ${scanRejects.level}, faction: ${scanRejects.faction}, jail: ${scanRejects.jail}, activity: ${scanRejects.activity}, missing activity data: ${scanRejects.missingActivity}.${failures ? ` ${failures} profiles could not be scored.` : ""}`);
+          finishScan("Scan complete. Scored " + checked + " filtered search results; found " + recruits.length +
+            " players (Levels " + settings.minLevel + "–" + settings.maxLevel + "). Rejected — level: " +
+            scanRejects.level + ", faction: " + scanRejects.faction + ", jail: " + scanRejects.jail +
+            ", activity: " + scanRejects.activity + ", missing activity data: " + scanRejects.missingActivity +
+            "." + (failures ? " " + failures + " profiles could not be scored." : ""));
         }
       } catch (err) {
         console.error(err);
