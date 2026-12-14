@@ -119,19 +119,12 @@
       <label>Torn API Key (Public Key is enough)</label>
       <input type="password" id="apiKey" placeholder="Paste your 16-character Torn API key" />
 
-      <div class="row">
-        <div>
-          <label>Start User ID (Newest ID)</label>
-          <input type="number" id="startId" placeholder="e.g. 3450000" />
-        </div>
-        <div>
-          <label>How Many IDs to Scan Backwards</label>
-          <input type="number" id="scanCount" value="50" min="1" max="200" />
-        </div>
-      </div>
+      <button id="autoBtn" onclick="startAutomaticScout()">Automatically Find Active Players</button>
+      <div class="meta" style="margin:8px 0 14px;">Searches Torn's player directory using your level and activity limits. No starting player ID needed.</div>
 
-      <label>Or Paste Specific User IDs (comma or space separated — overrides range)</label>
-      <textarea id="customIds" rows="2" placeholder="Optional: 3450112, 3450118, 3450125"></textarea>
+      <label for="manualId">Manual Player ID Lookup (backup)</label>
+      <input type="number" id="manualId" placeholder="Enter one player ID to score manually" />
+      <button id="manualBtn" type="button" onclick="lookupSinglePlayer()">Score This Player ID</button>
 
       <div class="row">
         <div>
@@ -152,7 +145,7 @@
       <label>Max Hours Since Last Action</label>
       <input type="number" id="maxHours" value="12" min="1" max="168" />
 
-      <button id="startBtn" onclick="startScout()">Start Recruitment Scan</button>
+      <button id="startBtn" onclick="startAutomaticScout()" style="margin-top:10px;">Start Automatic Recruitment Scan</button>
       <button id="stopBtn" class="stop" onclick="stopScout()" style="display:none;">Stop Scan</button>
       <div class="status-bar" id="statusText">Ready.</div>
     </div>
@@ -244,95 +237,147 @@
       }).join("");
     }
 
-    async function startScout() {
+    function getScanSettings() {
       const apiKey = document.getElementById("apiKey").value.trim();
-      const startId = parseInt(document.getElementById("startId").value, 10);
-      const scanCount = parseInt(document.getElementById("scanCount").value, 10) || 50;
-      const customRaw = document.getElementById("customIds").value.trim();
-      const maxHours = parseInt(document.getElementById("maxHours").value, 10) || 12;
+      const maxHours = Number(document.getElementById("maxHours").value) || 12;
       const includeFaction = document.getElementById("includeFaction").checked;
-      const minLevel = parseInt(document.getElementById("minLevel").value, 10);
-      const maxLevel = parseInt(document.getElementById("maxLevel").value, 10);
-
-      if (!apiKey) {
-        alert("Please enter your Torn API key.");
-        return;
-      }
+      const minLevel = Number(document.getElementById("minLevel").value);
+      const maxLevel = Number(document.getElementById("maxLevel").value);
+      if (!apiKey) throw new Error("Please enter your Torn API key.");
       if (!Number.isInteger(minLevel) || !Number.isInteger(maxLevel) || minLevel < 1 || maxLevel > 100 || minLevel > maxLevel) {
-        alert("Enter a valid level range from 1 to 100. Minimum level must not exceed maximum level.");
-        return;
+        throw new Error("Enter a valid level range from 1 to 100. Minimum level must not exceed maximum level.");
+      }
+      if (!Number.isFinite(maxHours) || maxHours < 1 || maxHours > 168) {
+        throw new Error("Max hours since last action must be between 1 and 168.");
       }
       localStorage.setItem("sicks_recruit_api", apiKey);
+      return { apiKey, maxHours, includeFaction, minLevel, maxLevel };
+    }
 
-      let idsToCheck = [];
-      if (customRaw) {
-        idsToCheck = customRaw.split(/[\s,]+/).map(Number).filter(n => n > 0);
-      } else if (startId > 0) {
-        for (let i = 0; i < scanCount; i++) {
-          if (startId - i > 0) idsToCheck.push(startId - i);
-        }
-      } else {
-        alert("Enter a Starting User ID or paste specific IDs.");
-        return;
-      }
-
+    function beginScan() {
       scanning = true;
       recruits = [];
       document.getElementById("results").innerHTML = "";
       document.getElementById("startBtn").disabled = true;
+      document.getElementById("autoBtn").disabled = true;
+      document.getElementById("manualBtn").disabled = true;
       document.getElementById("stopBtn").style.display = "block";
+    }
 
-      for (let i = 0; i < idsToCheck.length; i++) {
-        if (!scanning) break;
-        const id = idsToCheck[i];
-        document.getElementById("statusText").textContent =
-          `Checking ID ${id} (${i + 1}/${idsToCheck.length}) — Found ${recruits.length} active players...`;
+    function finishScan(message) {
+      scanning = false;
+      document.getElementById("statusText").textContent = message;
+      document.getElementById("startBtn").disabled = false;
+      document.getElementById("autoBtn").disabled = false;
+      document.getElementById("manualBtn").disabled = false;
+      document.getElementById("stopBtn").style.display = "none";
+    }
 
-        try {
-          const url = `https://api.torn.com/user/${id}?selections=profile,personalstats&key=${encodeURIComponent(apiKey)}`;
-          const res = await fetch(url);
-          const data = await res.json();
+    async function fetchAndScorePlayer(id, settings) {
+      const url = `https://api.torn.com/user/${encodeURIComponent(id)}?selections=profile,personalstats&key=${encodeURIComponent(settings.apiKey)}`;
+      const res = await fetch(url);
+      const data = await res.json();
+      if (data.error) throw new Error(data.error.error || "Torn API error");
+      const level = Number(data.level);
+      const factionId = data.faction?.faction_id || 0;
+      const statusState = data.status?.state || "Okay";
+      if (level < settings.minLevel || level > settings.maxLevel) return false;
+      if (!settings.includeFaction && factionId !== 0) return false;
+      if (statusState === "Federal") return false;
+      const metrics = calculateRecruitScore(data, data.personalstats);
+      if (metrics.minsAgo > settings.maxHours * 60) return false;
+      if (!recruits.some(player => String(player.id) === String(id))) {
+        recruits.push({ id, name: data.name, level, state: statusState, metrics });
+        renderResults();
+        return true;
+      }
+      return false;
+    }
 
-          if (data.error) {
-            document.getElementById("statusText").textContent = `API Error: ${data.error.error}`;
-            if (data.error.code === 5) {
-              // Rate limit hit, pause 10 seconds
-              await new Promise(r => setTimeout(r, 10000));
-            }
-            continue;
-          }
+    async function startAutomaticScout() {
+      if (scanning) return;
+      let settings;
+      try { settings = getScanSettings(); }
+      catch (err) { alert(err.message); return; }
 
-          const level = Number(data.level);
-          const factionId = data.faction?.faction_id || 0;
-          const statusState = data.status?.state || "Okay";
-
-          // Filter: selected level range, factionless unless toggle is enabled, Not in Federal Jail
-          if (level >= minLevel && level <= maxLevel && (includeFaction || factionId === 0) && statusState !== "Federal") {
-            const metrics = calculateRecruitScore(data, data.personalstats);
-            if (metrics.minsAgo <= maxHours * 60) {
-              recruits.push({
-                id,
-                name: data.name,
-                level,
-                state: statusState,
-                metrics
-              });
-              renderResults();
-            }
-          }
-        } catch (err) {
-          console.warn(`Failed ID ${id}`, err);
+      beginScan();
+      document.getElementById("statusText").textContent = "Searching Torn for active players…";
+      try {
+        const filters = [
+          `level:>=:${settings.minLevel}`,
+          `level:<=:${settings.maxLevel}`,
+          settings.includeFaction ? "" : "notInFaction",
+          "notInFederalJail",
+          settings.maxHours <= 1 ? "lastActionHourAgo" :
+            (settings.maxHours <= 24 ? "lastActionDayAgo" : "lastActionWeekAgo")
+        ].filter(Boolean).join(",");
+        const searchUrl = `https://api.torn.com/v2/user/search?filters=${encodeURIComponent(filters)}&limit=100&key=${encodeURIComponent(settings.apiKey)}`;
+        const searchRes = await fetch(searchUrl);
+        const searchData = await searchRes.json();
+        if (!searchRes.ok || searchData.error) {
+          const detail = searchData.error?.error || searchData.error?.message || `HTTP ${searchRes.status}`;
+          throw new Error(`Torn player search failed: ${detail}. You can still use Manual Player ID Lookup.`);
         }
 
-        // 700ms delay keeps rate at ~85 req/min (safely under Torn's 100 req/min limit)
-        await new Promise(r => setTimeout(r, 700));
-      }
+        const candidates = searchData.users || searchData.user || searchData.results || searchData.data?.users || searchData.data || [];
+        if (!Array.isArray(candidates)) {
+          throw new Error("Torn returned an unexpected player-search response. Manual Player ID Lookup is still available.");
+        }
+        const ids = [...new Set(candidates.map(p => typeof p === "object" ? (p.id || p.user_id) : p).filter(Boolean).map(String))];
+        if (!ids.length) {
+          finishScan("Torn search returned no matching players. Try a wider activity limit or use Manual Player ID Lookup.");
+          return;
+        }
 
-      scanning = false;
-      document.getElementById("statusText").textContent =
-        `Scan complete. Found ${recruits.length} active players (Levels ${minLevel}–${maxLevel}).`;
-      document.getElementById("startBtn").disabled = false;
-      document.getElementById("stopBtn").style.display = "none";
+        let checked = 0;
+        let failures = 0;
+        for (const id of ids) {
+          if (!scanning) break;
+          document.getElementById("statusText").textContent =
+            `Scoring active players ${checked + 1}/${ids.length} — Found ${recruits.length} qualifying players…`;
+          try { await fetchAndScorePlayer(id, settings); }
+          catch (err) {
+            failures++;
+            console.warn("Could not score player", id, err);
+            if (/too many requests|rate limit/i.test(err.message)) {
+              document.getElementById("statusText").textContent = "Torn rate limit reached. Pausing for 10 seconds…";
+              await new Promise(resolve => setTimeout(resolve, 10000));
+            }
+          }
+          checked++;
+          await new Promise(resolve => setTimeout(resolve, 750));
+        }
+        if (!scanning) {
+          finishScan(`Scan stopped. Scored ${checked} players; found ${recruits.length} qualifying players.`);
+        } else {
+          finishScan(`Scan complete. Scored ${checked} active search results; found ${recruits.length} players (Levels ${settings.minLevel}–${settings.maxLevel}).${failures ? ` ${failures} profiles could not be scored.` : ""}`);
+        }
+      } catch (err) {
+        console.error(err);
+        finishScan(err.message || "Automatic scan failed. Manual Player ID Lookup remains available.");
+      }
+    }
+
+    async function lookupSinglePlayer() {
+      if (scanning) return;
+      let settings;
+      try { settings = getScanSettings(); }
+      catch (err) { alert(err.message); return; }
+      const id = document.getElementById("manualId").value.trim();
+      if (!/^\\d+$/.test(id) || Number(id) < 1) {
+        alert("Enter a valid player ID.");
+        return;
+      }
+      beginScan();
+      document.getElementById("statusText").textContent = `Looking up player ${id}…`;
+      try {
+        const added = await fetchAndScorePlayer(id, settings);
+        finishScan(added
+          ? `Player ${id} scored and added to results.`
+          : `Player ${id} was checked but did not meet the current filters (level, faction, jail, or activity).`);
+      } catch (err) {
+        finishScan(`Could not score player ${id}: ${err.message}`);
+      }
     }
   </script>
 </body>
