@@ -198,8 +198,11 @@
       if (savedTemplate !== null) document.getElementById("recruitTemplate").value = savedTemplate;
       document.getElementById("recruitTemplate").addEventListener("input", () => localStorage.setItem("sicks_recruit_message_template", document.getElementById("recruitTemplate").value));
       document.getElementById("results").addEventListener("click", event => {
-        const button = event.target.closest("[data-recruit-id]");
-        if (button) openRecruitModal(button.dataset.recruitId, button.dataset.recruitName || "there");
+        const button = event.target.closest("button[data-recruit-id]");
+        if (!button) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openRecruitModal(button.dataset.recruitId, button.dataset.recruitName || "there");
       });
       const savedSettings = JSON.parse(localStorage.getItem("sicks_recruit_settings") || "{}");
       if (savedSettings.minLevel != null) document.getElementById("minLevel").value = savedSettings.minLevel;
@@ -300,8 +303,8 @@
               </div>
             </div>
             <div class="actions">
-              <a class="btn-link" href="https://www.torn.com/profiles.php?XID=${r.id}" target="_blank">View Profile</a>
               <button type="button" class="recruit-message-btn" data-recruit-id="${r.id}" data-recruit-name="${String(r.name).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}">Recruit</button>
+              <a class="btn-link" href="https://www.torn.com/profiles.php?XID=${r.id}" target="_blank" rel="noopener noreferrer">View Profile (new tab)</a>
             </div>
           </div>
         `;
@@ -335,8 +338,15 @@
     }
     function openTornComposer() {
       if (!activeRecruitId) return;
-      window.open("https://www.torn.com/messages.php#/p=compose&XID=" + encodeURIComponent(activeRecruitId), "_blank", "noopener");
-      document.getElementById("messageCopyStatus").textContent = "Torn opened in a new tab. Paste your copied message there; return to this tab to keep scanning.";
+      const link = document.createElement("a");
+      link.href = "https://www.torn.com/messages.php#/p=compose&XID=" + encodeURIComponent(activeRecruitId);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      document.getElementById("messageCopyStatus").textContent = "Torn's message composer opened in a separate tab. This scanner tab and your results stay here.";
     }
 
     function getScanSettings() {
