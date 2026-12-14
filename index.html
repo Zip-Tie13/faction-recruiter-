@@ -243,8 +243,8 @@
 
     function calculateRecruitScore(profile, stats) {
       const now = Math.floor(Date.now() / 1000);
-      const lastAction = parseLastActionTimestamp(profile.last_action?.timestamp);
-      const minsAgo = lastAction ? Math.max(0, Math.round((now - lastAction) / 60)) : Infinity;
+      const lastAction = profile.last_action?.timestamp || 0;
+      const minsAgo = Math.max(1, Math.round((now - lastAction) / 60));
 
       // Active playtime in minutes (Torn tracks useractivity in seconds)
       const activitySec = stats?.useractivity || 0;
@@ -390,7 +390,7 @@
       const level = Number(data.level);
       const factionId = Number(data.faction?.faction_id || 0);
       const statusState = data.status?.state || "Okay";
-      const lastActionTimestamp = parseLastActionTimestamp(data.last_action?.timestamp);
+      const lastActionTimestamp = Number(data.last_action?.timestamp || 0);
       if (!Number.isFinite(level) || level < settings.minLevel || level > settings.maxLevel) {
         scanRejects.level++;
         return false;
@@ -408,7 +408,7 @@
         return false;
       }
       const metrics = calculateRecruitScore(data, data.personalstats);
-      if (!Number.isFinite(metrics.minsAgo) || metrics.minsAgo > settings.maxHours * 60) {
+      if (metrics.minsAgo > settings.maxHours * 60) {
         scanRejects.activity++;
         return false;
       }
