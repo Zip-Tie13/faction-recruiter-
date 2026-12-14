@@ -313,27 +313,34 @@
           settings.maxHours <= 1 ? "lastActionHourAgo" :
             (settings.maxHours <= 24 ? "lastActionDayAgo" : "lastActionWeekAgo")
         ].join(",");
-        const searchUrl = `https://api.torn.com/v2/user/search?filters=${encodeURIComponent(filters)}&limit=100&key=${encodeURIComponent(settings.apiKey)}`;
-        const searchRes = await fetch(searchUrl);
-        const searchData = await searchRes.json();
-        if (!searchRes.ok || searchData.error) {
-          const detail = searchData.error?.error || searchData.error?.message || `HTTP ${searchRes.status}`;
-          throw new Error(`Torn player search failed: ${detail}. You can still use Manual Player ID Lookup.`);
+        // Torn's user/search response uses the documented "search" array.
+        // It returns 25 records per page; "limit=100" is not supported here.
+        const ids = [];
+        for (let page = 0; page < 4; page++) {
+          const offset = page * 25;
+          const searchUrl = `https://api.torn.com/v2/user/search?filters=${encodeURIComponent(filters)}&offset=${offset}&key=${encodeURIComponent(settings.apiKey)}`;
+          const searchRes = await fetch(searchUrl);
+          const searchData = await searchRes.json();
+          if (!searchRes.ok || searchData.error) {
+            const detail = searchData.error?.error || searchData.error?.message || `HTTP ${searchRes.status}`;
+            throw new Error(`Torn player search failed: ${detail}. You can still use Manual Player ID Lookup.`);
+          }
+          if (!Array.isArray(searchData.search)) {
+            throw new Error("Torn returned an unexpected player-search response (missing search list). Manual Player ID Lookup is still available.");
+          }
+          ids.push(...searchData.search.map(player => player?.id).filter(Boolean).map(String));
+          if (searchData.search.length < 25) break;
+          if (page < 3) await new Promise(resolve => setTimeout(resolve, 3200));
         }
-
-        const candidates = searchData.users || searchData.user || searchData.results || searchData.data?.users || searchData.data || [];
-        if (!Array.isArray(candidates)) {
-          throw new Error("Torn returned an unexpected player-search response. Manual Player ID Lookup is still available.");
-        }
-        const ids = [...new Set(candidates.map(p => typeof p === "object" ? (p.id || p.user_id) : p).filter(Boolean).map(String))];
-        if (!ids.length) {
+        const uniqueIds = [...new Set(ids)];
+        if (!uniqueIds.length) {
           finishScan("Torn search returned no matching players. Try a wider activity limit or use Manual Player ID Lookup.");
           return;
         }
 
         let checked = 0;
         let failures = 0;
-        for (const id of ids) {
+        for (const id of uniqueIds) {
           if (!scanning) break;
           document.getElementById("statusText").textContent =
             `Scoring active players ${checked + 1}/${ids.length} — Found ${recruits.length} qualifying players…`;
