@@ -362,7 +362,7 @@
       try { settings = getScanSettings(); }
       catch (err) { alert(err.message); return; }
       const id = document.getElementById("manualId").value.trim();
-      if (!/^\\d+$/.test(id) || Number(id) < 1) {
+      if (!id || !Array.from(id).every(ch => ch >= "0" && ch <= "9") || Number(id) < 1) {
         alert("Enter a valid player ID.");
         return;
       }
