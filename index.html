@@ -301,14 +301,18 @@
       beginScan();
       document.getElementById("statusText").textContent = "Searching Torn for active players…";
       try {
+        // Torn's user/search allows only ONE status filter at a time.
+        // When factionless-only is selected, notInFaction is the status filter;
+        // Federal-jail users are excluded during the individual profile check.
+        // When factions are included, use notInFederalJail as the status filter.
+        const statusFilter = settings.includeFaction ? "notInFederalJail" : "notInFaction";
         const filters = [
           `level:>=:${settings.minLevel}`,
           `level:<=:${settings.maxLevel}`,
-          settings.includeFaction ? "" : "notInFaction",
-          "notInFederalJail",
+          statusFilter,
           settings.maxHours <= 1 ? "lastActionHourAgo" :
             (settings.maxHours <= 24 ? "lastActionDayAgo" : "lastActionWeekAgo")
-        ].filter(Boolean).join(",");
+        ].join(",");
         const searchUrl = `https://api.torn.com/v2/user/search?filters=${encodeURIComponent(filters)}&limit=100&key=${encodeURIComponent(settings.apiKey)}`;
         const searchRes = await fetch(searchUrl);
         const searchData = await searchRes.json();
