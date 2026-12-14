@@ -333,44 +333,51 @@
       beginScan();
       document.getElementById("statusText").textContent = "Searching Torn for active players…";
       try {
-        // Torn's user/search allows only ONE status filter at a time.
-        // When factionless-only is selected, notInFaction is the status filter;
-        // Federal-jail users are excluded during the individual profile check.
-        // When factions are included, use notInFederalJail as the status filter.
+        // Torn's search filters are categorical, not a reliable exact 24-hour
+        // cutoff. Search each applicable last-action bucket separately, then
+        // enforce the user's exact activity limit against each live profile.
+        // This avoids relying on a single bucket that can return very few players.
         const statusFilter = settings.includeFaction ? "notInFederalJail" : "notInFaction";
-        // Keep Torn's server-side filters to one status + one activity filter.
-        // Apply the level range locally: the user-search endpoint is restrictive
-        // about dynamic filters, and two level bounds can result in empty results.
-        const filters = [
-          statusFilter,
-          settings.maxHours <= 1 ? "lastActionHourAgo" :
-            (settings.maxHours <= 24 ? "lastActionDayAgo" : "lastActionWeekAgo")
-        ].join(",");
-        // Torn's user/search response uses the documented "search" array.
-        // It returns 25 records per page; "limit=100" is not supported here.
+        const activityBuckets = settings.maxHours <= 1
+          ? ["lastActionNow", "lastActionRecent", "lastActionHourAgo"]
+          : settings.maxHours <= 24
+            ? ["lastActionNow", "lastActionRecent", "lastActionHourAgo", "lastActionDayAgo"]
+            : ["lastActionNow", "lastActionRecent", "lastActionHourAgo", "lastActionDayAgo", "lastActionWeekAgo"];
         const ids = [];
-        for (let page = 0; page < 4; page++) {
-          const offset = page * 25;
-          const searchUrl = `https://api.torn.com/v2/user/search?filters=${encodeURIComponent(filters)}&offset=${offset}&key=${encodeURIComponent(settings.apiKey)}`;
-          const searchRes = await fetch(searchUrl);
-          const searchData = await searchRes.json();
-          if (!searchRes.ok || searchData.error) {
-            const detail = searchData.error?.error || searchData.error?.message || `HTTP ${searchRes.status}`;
-            throw new Error(`Torn player search failed: ${detail}. You can still use Manual Player ID Lookup.`);
-          }
-          if (!Array.isArray(searchData.search)) {
-            throw new Error("Torn returned an unexpected player-search response (missing search list). Manual Player ID Lookup is still available.");
-          }
-          ids.push(...searchData.search
-            .filter(player => {
+        const discoveredIds = new Set();
+        for (const activityFilter of activityBuckets) {
+          for (let page = 0; page < 4; page++) {
+            if (!scanning) break;
+            const offset = page * 25;
+            const filters = `${statusFilter},${activityFilter}`;
+            const searchUrl = `https://api.torn.com/v2/user/search?filters=${encodeURIComponent(filters)}&offset=${offset}&key=${encodeURIComponent(settings.apiKey)}`;
+            const searchRes = await fetch(searchUrl);
+            const searchData = await searchRes.json();
+            if (!searchRes.ok || searchData.error) {
+              const detail = searchData.error?.error || searchData.error?.message || `HTTP ${searchRes.status}`;
+              throw new Error(`Torn player search failed (${activityFilter}): ${detail}. You can still use Manual Player ID Lookup.`);
+            }
+            if (!Array.isArray(searchData.search)) {
+              throw new Error("Torn returned an unexpected player-search response (missing search list). Manual Player ID Lookup is still available.");
+            }
+            for (const player of searchData.search) {
               const level = Number(player?.level);
-              return Number.isFinite(level) && level >= settings.minLevel && level <= settings.maxLevel;
-            })
-            .map(player => player?.id)
-            .filter(Boolean)
-            .map(String));
-          if (searchData.search.length < 25) break;
-          if (page < 3) await new Promise(resolve => setTimeout(resolve, 3200));
+              const id = player?.id;
+              if (id && Number.isFinite(level) && level >= settings.minLevel && level <= settings.maxLevel) {
+                const normalizedId = String(id);
+                if (!discoveredIds.has(normalizedId)) {
+                  discoveredIds.add(normalizedId);
+                  ids.push(normalizedId);
+                }
+              }
+            }
+            document.getElementById("statusText").textContent =
+              `Discovering candidates: ${ids.length} unique players found (search bucket ${activityFilter}, page ${page + 1}/4)…`;
+            if (searchData.search.length < 25) break;
+            await new Promise(resolve => setTimeout(resolve, 3200));
+          }
+          if (!scanning) break;
+          await new Promise(resolve => setTimeout(resolve, 3200));
         }
         const uniqueIds = [...new Set(ids)];
         if (!uniqueIds.length) {
