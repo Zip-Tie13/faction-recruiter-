@@ -155,6 +155,7 @@
   <script>
     let scanning = false;
     let recruits = [];
+    let scanRejects = { level: 0, faction: 0, jail: 0, activity: 0, missingActivity: 0, duplicate: 0 };
 
     // Save API key locally in browser for convenience
     window.onload = () => {
@@ -277,18 +278,36 @@
       const data = await res.json();
       if (data.error) throw new Error(data.error.error || "Torn API error");
       const level = Number(data.level);
-      const factionId = data.faction?.faction_id || 0;
+      const factionId = Number(data.faction?.faction_id || 0);
       const statusState = data.status?.state || "Okay";
-      if (level < settings.minLevel || level > settings.maxLevel) return false;
-      if (!settings.includeFaction && factionId !== 0) return false;
-      if (statusState === "Federal") return false;
+      const lastActionTimestamp = Number(data.last_action?.timestamp || 0);
+      if (!Number.isFinite(level) || level < settings.minLevel || level > settings.maxLevel) {
+        scanRejects.level++;
+        return false;
+      }
+      if (!settings.includeFaction && factionId !== 0) {
+        scanRejects.faction++;
+        return false;
+      }
+      if (statusState === "Federal") {
+        scanRejects.jail++;
+        return false;
+      }
+      if (!lastActionTimestamp) {
+        scanRejects.missingActivity++;
+        return false;
+      }
       const metrics = calculateRecruitScore(data, data.personalstats);
-      if (metrics.minsAgo > settings.maxHours * 60) return false;
+      if (metrics.minsAgo > settings.maxHours * 60) {
+        scanRejects.activity++;
+        return false;
+      }
       if (!recruits.some(player => String(player.id) === String(id))) {
         recruits.push({ id, name: data.name, level, state: statusState, metrics });
         renderResults();
         return true;
       }
+      scanRejects.duplicate++;
       return false;
     }
 
@@ -298,6 +317,7 @@
       try { settings = getScanSettings(); }
       catch (err) { alert(err.message); return; }
 
+      scanRejects = { level: 0, faction: 0, jail: 0, activity: 0, missingActivity: 0, duplicate: 0 };
       beginScan();
       document.getElementById("statusText").textContent = "Searching Torn for active players…";
       try {
@@ -367,7 +387,7 @@
         if (!scanning) {
           finishScan(`Scan stopped. Scored ${checked} players; found ${recruits.length} qualifying players.`);
         } else {
-          finishScan(`Scan complete. Scored ${checked} active search results; found ${recruits.length} players (Levels ${settings.minLevel}–${settings.maxLevel}).${failures ? ` ${failures} profiles could not be scored.` : ""}`);
+          finishScan(`Scan complete. Scored ${checked} search results; found ${recruits.length} players (Levels ${settings.minLevel}–${settings.maxLevel}). Rejected — level: ${scanRejects.level}, faction: ${scanRejects.faction}, jail: ${scanRejects.jail}, activity: ${scanRejects.activity}, missing activity data: ${scanRejects.missingActivity}.${failures ? ` ${failures} profiles could not be scored.` : ""}`);
         }
       } catch (err) {
         console.error(err);
