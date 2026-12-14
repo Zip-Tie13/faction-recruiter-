@@ -296,7 +296,7 @@
     function openRecruitModal(id, name) {
       activeRecruitId = String(id);
       const template = document.getElementById("recruitTemplate").value;
-      const message = template.replace(/\\{name\\}/gi, name).replace(/\\{id\\}/gi, activeRecruitId);
+      const message = template.replace(/\{name\}/gi, name).replace(/\{id\}/gi, activeRecruitId);
       document.getElementById("personalRecruitMessage").value = message;
       document.getElementById("messageTitle").textContent = "Recruit " + name;
       document.getElementById("messagePlayerNote").textContent = "Player ID: " + activeRecruitId + ". Edit the message if needed, copy it, then open Torn's composer in a new tab. Your results remain in this tab.";
