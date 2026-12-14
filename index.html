@@ -373,7 +373,7 @@
           }
           values.push(value); return values;
         }
-        const rows = csvText.replace(/^\\uFEFF/, "").split(/\\r?\\n/).filter(line => line.trim());
+        const rows = csvText.replace(/^\uFEFF/, "").split(/\r?\n/).filter(line => line.trim());
         if (rows.length < 2) throw new Error("The daily active-player snapshot contained no player rows.");
         const headers = parseCsvLine(rows[0]).map(h => h.trim().toLowerCase().replace(/^"|"$/g, ""));
         const idIndex = headers.findIndex(h => ["id", "user_id", "player_id", "userid"].includes(h));
@@ -385,7 +385,7 @@
         for (let i = dataStart; i < rows.length; i++) {
           const cells = parseCsvLine(rows[i]);
           const id = String(cells[resolvedIdIndex] || "").trim().replace(/^"|"$/g, "");
-          if (!/^\\d+$/.test(id) || Number(id) < 1 || discoveredIds.has(id)) continue;
+          if (!/^\d+$/.test(id) || Number(id) < 1 || discoveredIds.has(id)) continue;
           if (levelIndex >= 0) {
             const level = Number(cells[levelIndex]);
             if (!Number.isFinite(level) || level < settings.minLevel || level > settings.maxLevel) continue;
@@ -400,7 +400,7 @@
 
         let checked = 0;
         let failures = 0;
-        for (const id of uniqueIds) {
+        for (const id of ids) {
           if (!scanning) break;
           document.getElementById("statusText").textContent =
             `Scoring snapshot players ${checked + 1}/${ids.length} — Found ${recruits.length} qualifying players…`;
