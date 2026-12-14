@@ -306,9 +306,10 @@
         // Federal-jail users are excluded during the individual profile check.
         // When factions are included, use notInFederalJail as the status filter.
         const statusFilter = settings.includeFaction ? "notInFederalJail" : "notInFaction";
+        // Keep Torn's server-side filters to one status + one activity filter.
+        // Apply the level range locally: the user-search endpoint is restrictive
+        // about dynamic filters, and two level bounds can result in empty results.
         const filters = [
-          `level:>=:${settings.minLevel}`,
-          `level:<=:${settings.maxLevel}`,
           statusFilter,
           settings.maxHours <= 1 ? "lastActionHourAgo" :
             (settings.maxHours <= 24 ? "lastActionDayAgo" : "lastActionWeekAgo")
@@ -328,7 +329,14 @@
           if (!Array.isArray(searchData.search)) {
             throw new Error("Torn returned an unexpected player-search response (missing search list). Manual Player ID Lookup is still available.");
           }
-          ids.push(...searchData.search.map(player => player?.id).filter(Boolean).map(String));
+          ids.push(...searchData.search
+            .filter(player => {
+              const level = Number(player?.level);
+              return Number.isFinite(level) && level >= settings.minLevel && level <= settings.maxLevel;
+            })
+            .map(player => player?.id)
+            .filter(Boolean)
+            .map(String));
           if (searchData.search.length < 25) break;
           if (page < 3) await new Promise(resolve => setTimeout(resolve, 3200));
         }
