@@ -210,7 +210,42 @@
       if (savedSettings.maxHours != null) document.getElementById("maxHours").value = savedSettings.maxHours;
       if (savedSettings.includeFaction != null) document.getElementById("includeFaction").checked = !!savedSettings.includeFaction;
       ["minLevel", "maxLevel", "maxHours", "includeFaction"].forEach(id => document.getElementById(id).addEventListener("change", saveScanSettings));
+      restoreScannerState();
+      window.addEventListener("pagehide", saveScannerState);
+      window.addEventListener("pageshow", event => { if (event.persisted) restoreScannerState(); });
     };
+    const SCANNER_STATE_KEY = "sicks_recruit_scan_state_v1";
+    function saveScannerState() {
+      try {
+        sessionStorage.setItem(SCANNER_STATE_KEY, JSON.stringify({
+          recruits, scanRejects,
+          status: document.getElementById("statusText").textContent,
+          diagnosticsText: document.getElementById("scanDiagnosticsText").textContent,
+          diagnosticsVisible: document.getElementById("scanDiagnostics").style.display !== "none",
+          activeRecruitId,
+          activeRecruitName: document.getElementById("messageTitle").textContent.replace(/^Recruit /, "")
+        }));
+      } catch (err) { console.warn("Could not save scanner results for this tab", err); }
+    }
+    function restoreScannerState() {
+      try {
+        const raw = sessionStorage.getItem(SCANNER_STATE_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (!saved || !Array.isArray(saved.recruits)) return;
+        recruits = saved.recruits;
+        scanRejects = saved.scanRejects || scanRejects;
+        renderResults(false);
+        document.getElementById("statusText").textContent = saved.status || "Previous scan results restored.";
+        document.getElementById("scanDiagnosticsText").textContent = saved.diagnosticsText || "";
+        document.getElementById("scanDiagnostics").style.display = saved.diagnosticsVisible ? "block" : "none";
+        activeRecruitId = saved.activeRecruitId || "";
+        if (activeRecruitId) {
+          document.getElementById("messageTitle").textContent = "Recruit " + (saved.activeRecruitName || "player");
+          document.getElementById("messagePlayerNote").textContent = "Player ID: " + activeRecruitId + ". Your scan results have been restored in this tab.";
+        }
+      } catch (err) { console.warn("Could not restore previous scanner results", err); }
+    }
     function saveScanSettings() {
       localStorage.setItem("sicks_recruit_settings", JSON.stringify({
         minLevel: document.getElementById("minLevel").value,
@@ -278,7 +313,7 @@
       };
     }
 
-    function renderResults() {
+    function renderResults(saveState = true) {
       const container = document.getElementById("results");
       recruits.sort((a, b) => b.metrics.score - a.metrics.score);
 
@@ -309,6 +344,7 @@
           </div>
         `;
       }).join("");
+      if (saveState) saveScannerState();
     }
 
     let activeRecruitId = "";
@@ -321,6 +357,7 @@
       document.getElementById("messagePlayerNote").textContent = "Player ID: " + activeRecruitId + ". Edit the message if needed, copy it, then open Torn's composer in a new tab. Your results remain in this tab.";
       document.getElementById("messageCopyStatus").textContent = "";
       document.getElementById("messageModal").classList.add("open");
+      saveScannerState();
     }
     function closeRecruitModal() {
       document.getElementById("messageModal").classList.remove("open");
@@ -338,15 +375,18 @@
     }
     function openTornComposer() {
       if (!activeRecruitId) return;
+      // Persist the exact scan and selected recipient before leaving this page.
+      saveScannerState();
+      const recipientId = String(activeRecruitId);
       const link = document.createElement("a");
-      link.href = "https://www.torn.com/messages.php#/p=compose&XID=" + encodeURIComponent(activeRecruitId);
+      link.href = "https://www.torn.com/messages.php#/p=compose&XID=" + encodeURIComponent(recipientId);
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       link.style.display = "none";
       document.body.appendChild(link);
       link.click();
       link.remove();
-      document.getElementById("messageCopyStatus").textContent = "Torn's message composer opened in a separate tab. This scanner tab and your results stay here.";
+      document.getElementById("messageCopyStatus").textContent = "Opening Torn message for player ID " + recipientId + ". If your phone opens it in this tab, use Back to return—the scan results are saved for this tab.";
     }
 
     function getScanSettings() {
@@ -370,7 +410,10 @@
     function beginScan() {
       scanning = true;
       recruits = [];
+      sessionStorage.removeItem(SCANNER_STATE_KEY);
       document.getElementById("results").innerHTML = "";
+      document.getElementById("scanDiagnostics").style.display = "none";
+      saveScannerState();
       document.getElementById("startBtn").disabled = true;
       document.getElementById("manualBtn").disabled = true;
       document.getElementById("stopBtn").style.display = "block";
@@ -390,6 +433,7 @@
       document.getElementById("startBtn").disabled = false;
       document.getElementById("manualBtn").disabled = false;
       document.getElementById("stopBtn").style.display = "none";
+      saveScannerState();
     }
 
     async function fetchAndScorePlayer(id, settings) {
